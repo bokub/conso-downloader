@@ -7,7 +7,9 @@
   let capturedUrl = null;
   let isProd = null;
   let downloadButton = null;
+  let errorWeeksContainer = null;
   let isDownloading = false;
+  const errorWeeks = new Set();
 
   const buttonColor = 'linear-gradient(to right, #3b82f6, #06b6d4)';
 
@@ -51,9 +53,19 @@
       }
     };
 
+    errorWeeksContainer = document.createElement('div');
+    errorWeeksContainer.style.cssText = `
+      margin-top: 8px;
+      color: #b91c1c;
+      font-size: 13px;
+      line-height: 1.4;
+    `;
+    errorWeeksContainer.setAttribute('aria-live', 'polite');
+
     downloadButton.onclick = handleDownload;
 
     form.appendChild(downloadButton);
+    form.appendChild(errorWeeksContainer);
     console.log('✅ Bouton de téléchargement ajouté');
   }
 
@@ -64,6 +76,8 @@
 
     isDownloading = true;
     disableButton();
+    errorWeeks.clear();
+    errorWeeksContainer.textContent = '';
 
     try {
       const data = await downloadAllHistory();
@@ -75,7 +89,6 @@
     } catch (e) {
       console.error('❌ Erreur téléchargement:', e);
       downloadButton.textContent = '❌ Erreur';
-      downloadButton.style.backgroundImage = 'linear-gradient(#ff0000)';
     } finally {
       setTimeout(() => {
         downloadButton.textContent = 'Télécharger tout mon historique';
@@ -101,6 +114,14 @@
     }
   }
 
+  function formatDate(date) {
+    return [
+      date.getUTCDate().toString().padStart(2, '0'),
+      (date.getUTCMonth() + 1).toString().padStart(2, '0'),
+      date.getUTCFullYear(),
+    ].join('/');
+  }
+
   async function downloadAllHistory() {
     const allData = [];
     let currentDate = new Date();
@@ -120,28 +141,58 @@
 
       downloadButton.textContent = `Téléchargement ${prettyDate}...`;
 
-      try {
-        const urlObj = new URL(capturedUrl, window.location.origin);
-        urlObj.searchParams.set('dateDebut', dateStr);
-
-        const response = await fetchData(urlObj.toString());
-        const root = isProd ? response?.prod : response?.cons;
-        const data = root?.aggregats?.heure?.donnees || [];
-
-        console.log(`📅 ${dateStr}: ${data.length} enregistrements`);
-
-        if (data.length === 0) {
-          console.log('⚠️ Aucune donnée - Arrêt');
-          break;
-        }
-
-        allData.push(...data);
-        currentDate.setDate(currentDate.getDate() - 7);
+      let reachedEndOfHistory = false;
+      let canRetry = true;
+      while (requestCount < MAX_DOWNLOADS) {
         requestCount++;
-      } catch (e) {
-        console.log(`❌ Erreur pour ${dateStr}:`, e.message);
+        try {
+          const urlObj = new URL(capturedUrl, window.location.origin);
+          urlObj.searchParams.set('dateDebut', dateStr);
+
+          const response = await fetchData(urlObj.toString());
+          disableButton();
+          const root = isProd ? response?.prod : response?.cons;
+          const data = root?.aggregats?.heure?.donnees || [];
+
+          console.log(`📅 ${dateStr}: ${data.length} enregistrements`);
+
+          if (data.length === 0) {
+            console.log('⚠️ Aucune donnée - Passage à la semaine précédente');
+          } else {
+            allData.push(...data);
+          }
+          break;
+        } catch (e) {
+          console.log(`❌ Erreur pour ${dateStr}:`, e.message);
+
+          if (isEndOfHistoryError(e)) {
+            console.log('⚠️ Fin de l’historique atteinte');
+            reachedEndOfHistory = true;
+            break;
+          }
+
+          if (!canRetry || requestCount >= MAX_DOWNLOADS) {
+            if (!errorWeeks.has(dateStr)) {
+              errorWeeks.add(dateStr);
+              const startDate = new Date(`${dateStr}T00:00:00Z`);
+              const endDate = new Date(startDate);
+              endDate.setUTCDate(endDate.getUTCDate() + 6);
+
+              const errorLine = document.createElement('div');
+              errorLine.textContent = `Erreur: impossible de récupérer les données du ${formatDate(startDate)} au ${formatDate(endDate)}`;
+              errorWeeksContainer.appendChild(errorLine);
+            }
+            break;
+          }
+          canRetry = false;
+          console.log('🔁 Nouvelle tentative');
+        }
+      }
+      if (reachedEndOfHistory) {
         break;
       }
+
+      currentDate.setDate(currentDate.getDate() - 7);
     }
 
     console.log(`🎉 Total: ${allData.length} enregistrements`);
@@ -162,7 +213,10 @@
             reject(new Error('Erreur parsing JSON'));
           }
         } else {
-          reject(new Error(`HTTP ${xhr.status}`));
+          const error = new Error(`HTTP ${xhr.status}`);
+          error.status = xhr.status;
+          error.responseText = xhr.responseText;
+          reject(error);
         }
       };
 
@@ -171,6 +225,18 @@
 
       xhr.send();
     });
+  }
+
+  function isEndOfHistoryError(error) {
+    if (error.status !== 400 || typeof error.responseText !== 'string') {
+      return false;
+    }
+
+    try {
+      return JSON.parse(error.responseText).code === 'ERREUR_DATE_DEBUT_CDC';
+    } catch (e) {
+      return false;
+    }
   }
 
   function downloadCSV(data) {
