@@ -20,6 +20,7 @@ En effet, le site d’Enedis ne permet pas de récupérer l'intégralité de vos
 4. Sélectionnez l’option **Courbe de charge (kW)** dans le sélecteur à droite de la période
 5. Le bouton devient alors **bleu** et cliquable
 6. Cliquez dessus, patientez quelques secondes : **votre fichier CSV** contenant tout votre historique sera téléchargé automatiquement
+7. **Bonus :** pour consulter les logs, appuyez sur **F12** puis ouvrez l’onglet **Console**
 
 ## Détails techniques
 
